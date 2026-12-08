@@ -9,7 +9,7 @@ final class EventSourceMacroTests: XCTestCase {
         assertMacroExpansion(
             "@EventSource struct Action {}",
             expandedSource: "struct Action {}",
-            diagnostics: [DiagnosticSpec(message: "@EventSource can only be applied to an enum.", line: 1, column: 1)],
+            diagnostics: [DiagnosticSpec(message: "@EventSource cannot synthesize conformance for non-enum declarations.", line: 1, column: 1)],
             macros: ["EventSource": EventSourceMacro.self]
         )
     }
@@ -26,7 +26,7 @@ final class EventSourceMacroTests: XCTestCase {
                 var caseName: String { "custom" }
             }
             """,
-            diagnostics: [DiagnosticSpec(message: "@EventSource cannot replace an existing 'caseName' property.", line: 2, column: 5)],
+            diagnostics: [DiagnosticSpec(message: "@EventSource cannot synthesize 'caseName' because the property already exists.", line: 2, column: 5)],
             macros: ["EventSource": EventSourceMacro.self]
         )
     }
@@ -47,7 +47,7 @@ final class EventSourceMacroTests: XCTestCase {
                 #endif
             }
             """,
-            diagnostics: [DiagnosticSpec(message: "@EventSource cannot replace an existing 'caseParameters' property.", line: 3, column: 5)],
+            diagnostics: [DiagnosticSpec(message: "@EventSource cannot synthesize 'caseParameters' because the property already exists.", line: 3, column: 5)],
             macros: ["EventSource": EventSourceMacro.self]
         )
     }
@@ -66,7 +66,7 @@ final class EventSourceMacroTests: XCTestCase {
                 case load(name: String)
             }
             """,
-            diagnostics: [DiagnosticSpec(message: "@EventSource requires unique case names.", line: 3, column: 10)],
+            diagnostics: [DiagnosticSpec(message: "@EventSource cannot synthesize overloaded case names.", line: 3, column: 10)],
             macros: ["EventSource": EventSourceMacro.self]
         )
     }
@@ -89,7 +89,7 @@ final class EventSourceMacroTests: XCTestCase {
                 #endif
             }
             """,
-            diagnostics: [DiagnosticSpec(message: "@EventSource requires unique case names.", line: 4, column: 10)],
+            diagnostics: [DiagnosticSpec(message: "@EventSource cannot synthesize overloaded case names.", line: 4, column: 10)],
             macros: ["EventSource": EventSourceMacro.self]
         )
     }
@@ -106,7 +106,7 @@ final class EventSourceMacroTests: XCTestCase {
                 @available(macOS 15, *) case load
             }
             """,
-            diagnostics: [DiagnosticSpec(message: "@EventSource does not support availability on individual cases.", line: 2, column: 5)],
+            diagnostics: [DiagnosticSpec(message: "@EventSource cannot synthesize conformance for enums with availability on individual cases.", line: 2, column: 5)],
             macros: ["EventSource": EventSourceMacro.self]
         )
     }

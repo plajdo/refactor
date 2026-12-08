@@ -509,11 +509,11 @@ public extension Reactor {
         let semaphore = MapTables.eventLocks[key: event.id, default: AsyncSemaphore(value: 0)]
         MapTables.runningEvents[key: self, default: EventTaskCounter()].newTask(eventId: event.id)
 
-        if !updating {
+        if updating {
+            logContext.log("updating", operation: "fetch", event: event, level: .trace, codeLocation: codeLocation)
+        } else {
             state[keyPath: data] = DataFetchingState<T, E>.loading
             logContext.log("loading", operation: "fetch", event: event, level: .trace, codeLocation: codeLocation)
-        } else {
-            logContext.log("updating", operation: "fetch", event: event, level: .trace, codeLocation: codeLocation)
         }
 
         Task { @MainActor [weak self] in

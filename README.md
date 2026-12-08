@@ -1,130 +1,81 @@
 # Reactor
 
-Reactor is a lightweight Swift architecture for predictable view models. A view reads observable state and sends events; the reactor owns every state change and side effect.
+Reactor manages state and side effects for a view. Send events from the view and handle them in `reduce(state:event:)`.
 
-```text
-View -> Action -> reduce -> State
-Side effect or publisher -> Mutation -> reduce -> State
-View -> Destination -> navigation
-```
+- `Action`: events from user interactions.
+- `Mutation`: results of asynchronous work or external events.
+- `Destination`: requests to open or dismiss a screen. Navigation is handled by the application.
+- `State`: values displayed by the view.
 
 ## Requirements
 
-- Swift 6.3+
-- iOS 13+ or macOS 11+
-- iOS 17+ or macOS 14+ for the Observation-based SwiftUI APIs shown below
+Swift 6.3+, iOS 13+ or macOS 11+. The Observation-based examples below require iOS 17+ or macOS 14+.
 
 ## Installation
 
-Add the package and the `Reactor` product to your Swift target:
+Add the package dependency:
 
 ```swift
 dependencies: [
-    .package(
-        url: "https://github.com/plajdo/refactor.git",
-        from: "3.0.0"
-    )
+    .package(url: "https://github.com/plajdo/refactor.git", from: "3.0.0")
 ]
 ```
 
+Add the `Reactor` product to your target's dependencies:
+
 ```swift
-.target(
-    name: "MyApp",
-    dependencies: [
-        .product(name: "Reactor", package: "refactor")
-    ]
-)
+.product(name: "Reactor", package: "refactor")
 ```
 
 ## View model
 
-`State` is the complete UI snapshot and the single source of truth. Views send `Action` and `Destination` events; asynchronous results and external events return as `Mutation` values.
+Implement `Reactor`, create the initial state, and handle events in `reduce`. Event payloads must be `Sendable`.
+
+This example uses application types `Item`, `ItemError`, and `ItemService`:
 
 ```swift
 import Observation
 import Reactor
 
 @Observable final class ItemsViewModel: Reactor {
-
     typealias Event = Reactor::Event<Action, Mutation, Destination>
 
-    // MARK: - Dependencies
-
-    @ObservationIgnored private let itemService = ItemService()
-
-    // MARK: - Properties
-
-    var destination: Destination?
-
-    // MARK: - Action
-
-    enum Action: Sendable {
-
-        case load
-
-    }
-
-    // MARK: - Mutation
-
-    enum Mutation: Sendable {
-
-    }
-
-    // MARK: - Destination
-
-    enum Destination: Sendable {
-
-        case detail(Item.ID)
-
-    }
-
-    // MARK: - State
+    @EventSource enum Action { case load }
+    @EventSource enum Mutation {}
+    @EventSource enum Destination { case detail(Item.ID) }
 
     @MainActor @Observable final class State {
-
         var itemsFetchingState: DataFetchingState<[Item], ItemError> = .idle
-
-        var items: [Item] {
-            return itemsFetchingState.successValue ?? []
-        }
-
+        var items: [Item] { itemsFetchingState.successValue ?? [] }
     }
 
-    // MARK: - Lifecycle
+    @ObservationIgnored private let itemService = ItemService()
+    var destination: Destination?
 
-    func makeInitialState() -> State {
-        return State()
-    }
-
-    // MARK: - Reduce
+    func makeInitialState() -> State { State() }
 
     func reduce(state: inout State, event: Event) {
         switch event.kind {
         case .action(.load):
             fetch(event, \.itemsFetchingState) {
-                return try await itemService.fetchItems()
+                try await itemService.fetchItems()
             }
-
         case .mutation, .destination:
             break
         }
     }
-
 }
 ```
 
-Keep event payloads `Sendable`. Apply synchronous changes directly in `reduce`, and never mutate state from the view or an asynchronous closure.
-
 ## SwiftUI
 
-Store the reactor with `@ViewModel`, read its state directly, and translate every interaction into an event. Call `start()` once to activate subscriptions declared in `transform()`.
+Store the model with `@ViewModel` and read its state directly. Call `start()` to activate subscriptions declared in `transform()`.
 
 ```swift
 import Reactor
 import SwiftUI
 
 struct ItemsView: View {
-
     @ViewModel private var viewModel = ItemsViewModel()
 
     var body: some View {
@@ -134,111 +85,94 @@ struct ItemsView: View {
             }
         }
         .overlay {
-            if viewModel.itemsFetchingState.isLoading {
-                ProgressView()
-            }
+            if viewModel.itemsFetchingState.isLoading { ProgressView() }
         }
         .task {
             viewModel.start()
             await viewModel.send(action: .load)
         }
     }
-
 }
 ```
 
-Use `send(action:)` to dispatch without waiting. Use `await send(action:)` when the caller must wait for side effects tracked by that event, for example in `.refreshable` or a test.
-
-Two-way controls remain reducer-driven through `bind`:
-
-```swift
-TextField(
-    "Search",
-    text: viewModel.bind(\.query, action: ItemsViewModel.Action.didChangeQuery)
-)
-```
+Use `await send(action:)` to wait for the event's tracked side effects. Use `bind(_:action:)` for two-way controls that send an action when their value changes.
 
 ## Asynchronous work
 
-Use `fetch` when one operation maps to a `DataFetchingState`. Use `run` when the result needs a mutation and additional reducer logic. Snapshot state before starting either operation—do not capture `state` across an `await`.
+Start asynchronous work from `reduce`:
+
+- `fetch(event, \.property) { ... }` updates a `DataFetchingState`: loading, success, failure, or idle after cancellation.
+- `run(event) { ... }` returns a `Mutation?`. Handle the returned mutation in `reduce`.
+
+Copy any needed state values before starting the closure. Change state in `reduce`; do not mutate it from the view or asynchronous handler.
+
+Register external event subscriptions with `subscribe(to:map:)` inside `transform()`. Map received values to mutations. Use `PassthroughPublisher` for active subscribers or `@Broadcast(replayLastValue: true)` to replay the latest value to new subscribers.
+
+See the [Reactor API comments](Sources/Reactor/Core/Reactor.swift) for operation and subscription examples.
+
+## Type erasure and previews
+
+Use `AnyReactor<Action, Destination, State>` when a view accepts different model implementations with the same actions, destinations, and state type:
 
 ```swift
-case .action(.load):
-    let itemID = state.itemID
-
-    fetch(event, \.itemFetchingState) { () throws(ItemError) in
-        return try await itemService.fetchItem(id: itemID)
-    }
-
-case .action(.didTapSave):
-    let draft = state.draft
-
-    run(event) {
-        do {
-            return .didFinishSaving(try await itemService.save(draft))
-        } catch {
-            return .didFailSaving
-        }
-    }
-
-case .mutation(.didFinishSaving(let item)):
-    state.savedItem = item
-
-case .mutation(.didFailSaving):
-    state.isShowingSaveError = true
+let viewModel = ItemsViewModel().eraseToAnyReactor()
 ```
 
-`fetch` manages `.loading`, `.success`, `.failure`, and cancellation automatically. Independent operations run concurrently, so use separate fetching-state properties for independent requests.
-
-## External events
-
-Observe cross-feature or service events with Reactor publishers. Keep `transform()` free of side effects other than `subscribe` calls.
+Use `Stub` to supply preview state without starting production work:
 
 ```swift
-func transform() {
-    subscribe(
-        to: { itemEventService.updatesPublisher },
-        map: { .didReceiveUpdate($0) }
-    )
+let preview = Stub<ItemsViewModel>(supplier: {
+    let state = ItemsViewModel.State()
+    state.itemsFetchingState = .success([.placeholder])
+    return state
+}).eraseToAnyReactor()
+```
+
+Create fresh state for each preview. An optional stub reducer can handle simple preview interactions.
+
+Known navigation limitations: generic or nested `AnyReactor` destination sends can be reduced more than once. Generic sends may not update the base model's value state. Router can call reducers outside Reactor's logging path.
+
+## Event logging
+
+Use `@EventSource` on event enums to synthesize required variables for logging. Events without `EventSource` conformance fall back to type name and empty metadata.
+
+Messages identify the event or operation:
+
+```text
+action.load
+action.load.fetch:57 success
+subscription:81 finished
+```
+
+Operation lines identify where the operation was registered. Debounce and subscriptions have no source event. Cancellation produces a single diagnostic; separately processed events keep their own logs.
+
+The default logger prints the reactor name and message. To use your own logger, implement `ReactorLogger` and return it from `makeLogger()`:
+
+```swift
+struct AppReactorLogger: ReactorLogger {
+    func logReactorEvent(
+        _ message: Any,
+        reactorName: String,
+        level: LogLevel,
+        metadata: EventSource.Metadata,
+        codeLocation: CodeLocationIdentifier
+    ) {
+        print("\(reactorName): \(message)")
+    }
+}
+
+extension ItemsViewModel {
+    static func makeLogger() -> (any ReactorLogger)? { AppReactorLogger() }
 }
 ```
 
-Use `PassthroughPublisher` for discrete events delivered only to active subscribers. Use `@Broadcast(replayLastValue: true)` when a new subscriber should receive the latest emitted value immediately.
+The logger is cached per concrete reactor type. Return `nil` to disable logging. Logging works in debug and release builds.
 
-## Type erasure
-
-Use `AnyReactor<Action, Destination, State>` when a view should accept multiple view-model implementations with the same public contract. It forwards to the original reactor and does not copy its state.
-
-```swift
-typealias ItemsReactor = AnyReactor<
-    ItemsViewModel.Action,
-    ItemsViewModel.Destination,
-    ItemsViewModel.State
->
-
-let viewModel: ItemsReactor = ItemsViewModel()
-    .eraseToAnyReactor()
-```
-
-## Preview stubs
-
-Use `Stub` for deterministic preview states without production dependencies or side effects. Create a fresh state for each preview.
-
-```swift
-let previewViewModel = Stub<ItemsViewModel>(
-    supplier: {
-        let state = ItemsViewModel.State()
-        state.itemsFetchingState = .success([.placeholder])
-        return state
-    }
-).eraseToAnyReactor()
-```
-
-Add a stub reducer only for small interactive preview transitions. Keep `fetch`, `run`, subscriptions, and business workflows out of preview stubs.
+Metadata keeps original values as `[String: any Sendable]`. Named parameters use their labels; unnamed parameters use keys such as `"0"`. `codeLocation` provides the file, line, column, and function name. Formatting and redaction belong to the logger.
 
 ## Legacy support
 
-The package also exposes `LegacyReactor` for projects using the older Combine-based implementation. New code should use the `Reactor` product.
+Use the `LegacyReactor` product for the older Combine-based implementation.
 
 ## License
 

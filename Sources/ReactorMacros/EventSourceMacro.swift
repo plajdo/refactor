@@ -20,7 +20,7 @@ public struct EventSourceMacro: ExtensionMacro {
         in context: some MacroExpansionContext
     ) throws -> [ExtensionDeclSyntax] {
         guard let enumeration = declaration.as(EnumDeclSyntax.self) else {
-            throw failure("@EventSource can only be applied to an enum.", at: declaration)
+            throw failure("@EventSource cannot synthesize conformance for non-enum declarations.", at: declaration)
         }
 
         try validate(enumeration.memberBlock.members)
@@ -72,12 +72,12 @@ public struct EventSourceMacro: ExtensionMacro {
                 if cases.attributes.contains(where: {
                     $0.as(AttributeSyntax.self)?.attributeName.trimmedDescription == "available"
                 }) {
-                    throw failure("@EventSource does not support availability on individual cases.", at: cases)
+                    throw failure("@EventSource cannot synthesize conformance for enums with availability on individual cases.", at: cases)
                 }
 
                 for element in cases.elements {
                     guard names.insert(element.name.text).inserted else {
-                        throw failure("@EventSource requires unique case names.", at: element)
+                        throw failure("@EventSource cannot synthesize overloaded case names.", at: element)
                     }
                 }
             }
@@ -87,7 +87,7 @@ public struct EventSourceMacro: ExtensionMacro {
                 for binding in variable.bindings {
                     if let name = binding.pattern.as(IdentifierPatternSyntax.self)?.identifier.text,
                        ["caseName", "caseParameters"].contains(name) {
-                        throw failure("@EventSource cannot replace an existing '\(name)' property.", at: variable)
+                        throw failure("@EventSource cannot synthesize '\(name)' because the property already exists.", at: variable)
                     }
                 }
             }
