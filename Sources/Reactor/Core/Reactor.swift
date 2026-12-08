@@ -67,11 +67,11 @@ import SwiftUI
     ///
     /// This property can be used in three ways:
     /// - as a property holding the current state of navigation, reacting to state
-    /// changes by modifiying the UI and vice-versa (eg. using SwiftUI's bindings).
+    /// changes by modifying the UI and vice-versa (eg. using SwiftUI's bindings).
     /// - as a property holding the latest navigation step, calling out to an external
     /// object responsible for handling navigation, or in ``reduce(state:event:)``.
-    /// - a mix of both, check out `GoodCoordinator` library made for seamless
-    /// integration of Reactor with SwiftUI navigation.
+    /// - a mix of both, check out `Router` library made for seamless integration
+    /// of Reactor with SwiftUI navigation.
     var destination: Destination? { get set }
 
     /// State of the view
@@ -82,8 +82,8 @@ import SwiftUI
     /// ```swift
     /// @Observable final class State {
     ///     var count: Int = 10
-    ///}
-    ///```
+    /// }
+    /// ```
     ///
     /// ## In iOS 16 and earlier:
     /// Mark the state as a `struct` and add `ObservableObject` conformance to
@@ -115,14 +115,14 @@ import SwiftUI
     /// as they can point to an object that may get mutated after the creation of initialState.
     var initialState: State { get }
 
-    /// Constructor for this reactor's logger. Gets called only once during the lifetime
-    /// of a Reactor.
+    /// Constructor for this reactor's logger. Gets called once for
+    /// every type of a Reactor (not per instance), logger is cached.
     ///
-    /// Default logger is `OSLogLogger` in iOS 14 and newer, or
-    /// `PrintLogger` in older iOS versions.
+    /// Default logger is `PrintReactorLogger`, which prints output
+    /// as text into standard output (console).
     ///
-    /// - Returns: Logger used for logging reactor events. See `GoodLogger` package
-    /// for more information.
+    /// - Returns: Logger for all instances of this Reactor type,
+    // or `nil` to disable logging.
     static func makeLogger() -> ReactorLogger?
 
     /// Constructor for this reactor's initial state.
@@ -351,7 +351,7 @@ public extension Reactor {
     ///   - event: Event responsible for starting the asynchronous task.
     ///   - eventHandler: Asynchronous task to start, eg. a network request or database fetch.
     ///   This function should not have any side effects on this Reactor's state. Returns ``Mutation``
-    ///   or `nil`, depending on whether any further action is neccessary.
+    ///   or `nil`, depending on whether any further action is necessary.
     ///
     /// This function doesn't block.
     ///
@@ -571,7 +571,7 @@ public extension Reactor {
     ///   - mapper: Map function mapping received values to this reactor's Mutations.
     ///
     /// - important: Call from the `transform` function. Remember to `start()`
-    /// the reactor to properly initalize the subscriptions.
+    /// the reactor to properly initialize the subscriptions.
     func subscribe<Value: Sendable>(
         to publisher: @escaping () async -> any Reactor::Publisher<Value>,
         map mapper: @escaping (Value) async -> (Mutation)
@@ -619,7 +619,7 @@ public extension Reactor {
     ///   - mapper: Map function mapping received values to this reactor's Mutations.
     ///
     /// - important: Call from the `transform` function. Remember to `start()`
-    /// the reactor to properly initalize the subscriptions.
+    /// the reactor to properly initialize the subscriptions.
     @available(iOS 18.0, macOS 15.0, *)
     func subscribe<Value: Sendable>(
         to sequence: @escaping () async -> any AsyncSequence<Value, Never>,
@@ -653,7 +653,7 @@ public extension Reactor {
     ///   - errMapper: Map function mapping received failures to this reactor's Mutations.
     ///
     /// - important: Call from the `transform` function. Remember to `start()`
-    /// the reactor to properly initalize the subscriptions.
+    /// the reactor to properly initialize the subscriptions.
     @available(iOS 18.0, macOS 15.0, *)
     func subscribe<Value: Sendable, Failure: Error>(
         to sequence: @escaping () async -> any AsyncSequence<Value, Failure>,
