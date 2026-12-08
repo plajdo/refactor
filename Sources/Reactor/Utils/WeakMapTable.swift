@@ -10,8 +10,11 @@ import Foundation
 // MARK: - WeakMapTable
 /// https://github.com/ReactorKit/WeakMapTable
 
-/// The WeakMapTable class is a dictionary that uses weak references as its keys. It provides a way to associate values with keys, where the keys are objects.
-/// The values are stored as long as the key objects are alive, and they are automatically removed when the key objects are deallocated.
+/// Dictionary that uses weak references as its keys.
+///
+/// It allows to associate values with keys, where the keys are objects.
+/// The values are stored as long as the key objects are alive, and
+/// they are automatically removed when the keys are deallocated.
 final public class WeakMapTable<Key, Value>: @unchecked Sendable where Key: AnyObject {
 
     private var dictionary: [Weak<Key>: Value] = [:]
@@ -139,6 +142,7 @@ final public class WeakMapTable<Key, Value>: @unchecked Sendable where Key: AnyO
         })
         objc_setAssociatedObject(key, &deallocHookKey, hook, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
     }
+
 }
 
 /// This class is used in the WeakMapTable class as a key in a dictionary to store values, where the keys are weak references to objects of type T.
@@ -166,6 +170,7 @@ public final class Weak<T>: Hashable where T: AnyObject {
     public static func == (lhs: Weak<T>, rhs: Weak<T>) -> Bool {
         return lhs.objectHashValue == rhs.objectHashValue
     }
+
 }
 
 // MARK: - DeallocHook
@@ -195,6 +200,7 @@ public final class DeallocHook {
     deinit {
         self.handler()
     }
+
 }
 
 // MARK: - Subscripts
@@ -203,7 +209,7 @@ public extension WeakMapTable {
 
     subscript(key key: Key, default default: @autoclosure () -> Value) -> Value {
         get {
-            forceCastedValue(forKey: key, default: `default`())
+            value(forKey: key, default: `default`())
         }
         set {
             setValue(newValue, forKey: key)

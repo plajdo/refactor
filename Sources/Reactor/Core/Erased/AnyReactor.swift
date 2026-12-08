@@ -74,11 +74,19 @@ import SwiftUI
 public extension AnyReactor {
 
     #if canImport(SwiftUI)
-    func bind<T>(_ member: KeyPath<WrappedState, T>, action: @escaping (T) -> Action) -> Binding<T> {
-        Binding(get: {
+    func bind<T>(
+        _ member: KeyPath<WrappedState, T>,
+        action: @escaping (T) -> Action,
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function
+    ) -> Binding<T> {
+        let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
+        return Binding(get: {
             self._box.state[keyPath: member]
         }, set: { newValue in
-            self._box.send(action: action(newValue))
+            self._box.send(action: action(newValue), codeLocation: codeLocation)
         })
     }
     #endif
@@ -111,7 +119,7 @@ public extension AnyReactor {
             _box.destination
         }
         set {
-            _box.send(destination: newValue)
+            _box.send(destination: newValue, codeLocation: CodeLocationIdentifier())
         }
     }
 
@@ -130,16 +138,48 @@ public extension AnyReactor {
 @available(iOS 17.0, macOS 14.0, *)
 public extension AnyReactor {
 
-    func send(action: Action) {
-        _box.send(action: action)
+    func send(
+        action: Action,
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function
+    ) {
+        _box.send(action: action, codeLocation: CodeLocationIdentifier(file, line, column, functionName: functionName))
     }
 
-    func send(action: Action) async {
-        await _box.send(action: action)
+    func send(
+        action: Action,
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function
+    ) async {
+        await _box.send(action: action, codeLocation: CodeLocationIdentifier(file, line, column, functionName: functionName))
     }
 
-    func send(destination: Destination?) {
-        _box.send(destination: destination)
+    func send(
+        destination: Destination?,
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function
+    ) {
+        _box.send(
+            destination: destination,
+            codeLocation: CodeLocationIdentifier(file, line, column, functionName: functionName)
+        )
+    }
+
+}
+
+// MARK: - Logging
+
+@available(iOS 17.0, macOS 14.0, *)
+extension AnyReactor: LogContextProviding {
+
+    internal var _logContext: LogContext {
+        _box._logContext
     }
 
 }

@@ -30,8 +30,8 @@ internal enum MapTables {
     // Event stream cancellable (Combine)
     static let eventStreams = WeakMapTable<ReactorType, Any>()
 
-    // Logger of a reactor
-    static let loggers = WeakMapTable<ReactorType, ReactorLogger>()
+    // Logger for each reactor type or `nil` for disabled logging
+    static let loggers = WeakMapTable<ReactorType, ReactorLogger?>()
 
     // Semaphore lock of an event (does not matter which reactor it's running on)
     static let eventLocks = WeakMapTable<EventIdentifier, AsyncSemaphore>()

@@ -23,12 +23,26 @@ public extension Identifier {
 
 // MARK: - Code location identifier
 
-public final class CodeLocationIdentifier: Identifier {
+public final class CodeLocationIdentifier: Identifier, Sendable {
 
     public let id: String
 
-    public init(_ file: StaticString = #file, _ line: UInt = #line, _ column: UInt = #column) {
+    public let file: StaticString
+    public let line: UInt
+    public let column: UInt
+    public let functionName: String
+
+    public init(
+        _ file: StaticString = #file,
+        _ line: UInt = #line,
+        _ column: UInt = #column,
+        functionName: String = #function
+    ) {
         self.id = "\(file):\(line):\(column)"
+        self.file = file
+        self.line = line
+        self.column = column
+        self.functionName = functionName
     }
 
 }

@@ -213,11 +213,19 @@ import SwiftUI
 public extension Reactor {
 
     #if canImport(SwiftUI)
-    func bind<T>(_ member: KeyPath<State, T>, action: @escaping (T) -> Action) -> Binding<T> {
-        Binding(get: {
+    func bind<T>(
+        _ member: KeyPath<State, T>,
+        action: @escaping (T) -> Action,
+        file: StaticString = #file,
+        line: UInt = #line, 
+        column: UInt = #column,
+        functionName: String = #function
+    ) -> Binding<T> {
+        let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
+        return Binding(get: {
             self.state[keyPath: member]
         }, set: { newValue in
-            self.send(action: action(newValue))
+            self._send(action: action(newValue), codeLocation: codeLocation)
         })
     }
     #endif
@@ -239,7 +247,7 @@ public extension Reactor {
     typealias Event = Reactor::Event<Action, Mutation, Destination>
 
     static var logger: (any ReactorLogger)? {
-        MapTables.loggers.forceCastedValue(forKey: self, default: makeLogger())
+        MapTables.loggers.value(forKey: self, default: makeLogger())
     }
 
     var state: State {
@@ -282,11 +290,17 @@ public extension Reactor {
     /// - Parameter action: Action to process. See ``Action``.
     ///
     /// This is a "fire and forget" style of sending the action, as the action
-    /// will be executed asynchronously in the background. There is no way
-    /// to cancel the action after sending it.
-    func send(action: Action) {
-        let event = Event(kind: .action(action))
-        _send(event: event)
+    /// will be executed asynchronously in the background. The action does not
+    /// support cancellation after being sent.
+    func send(
+        action: Action,
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function
+    ) {
+        let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
+        _send(action: action, codeLocation: codeLocation)
     }
 
     /// Send an action to this Reactor. The Reactor will decide how to modify
@@ -302,14 +316,20 @@ public extension Reactor {
     ///
     /// - important: Depending on the action executed, processing an event may
     /// take a long time.
-    func send(action: Action) async {
-        let event = Event(kind: .action(action))
-        await _sendAsync(event: event)
+    func send(
+        action: Action,
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function
+    ) async {
+        let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
+        await _send(action: action, codeLocation: codeLocation)
     }
 
     /// Requests navigation to a destination from this Reactor. Reactor itself does
-    /// not take any navigation actions - check out `GoodCoordinator`, or
-    /// handle the navigation yourself.
+    /// not take any navigation actions - check out `Router`, or handle
+    /// the navigation yourself.
     ///
     /// - Parameter destination: Requested destination or nil, if presented
     /// views should be dismissed
@@ -321,10 +341,15 @@ public extension Reactor {
     /// function and set to the ``destination-swift.property`` property.
     /// Reduce function is the place for modifying external state and handling
     /// navigation side effects.
-    func send(destination: Destination?) {
-        let event = Event(kind: .destination(destination))
-        _send(event: event)
-        self.destination = destination
+    func send(
+        destination: Destination?,
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function
+    ) {
+        let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
+        _send(destination: destination, codeLocation: codeLocation)
     }
 
     /// Starts the Reactor - the Reactor starts listening to external events
@@ -363,7 +388,15 @@ public extension Reactor {
     /// undefined and not guaranteed.
     /// - note: If you need to return multiple mutations from an asynchronous event, create a helper struct
     /// and supply mutations using a ``Publisher`` and ``subscribe(to:map:)-(()->AsyncSequence<Value,Never>,_)``)
-    @available(*, noasync) func run(_ event: Event, @_implicitSelfCapture eventHandler: @escaping @autoclosure () -> @Sendable () async -> Mutation?) {
+    @available(*, noasync) func run(
+        _ event: Event,
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function,
+        @_implicitSelfCapture eventHandler: @escaping @autoclosure () -> @Sendable () async -> Mutation?
+    ) {
+        let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
         let semaphore = MapTables.eventLocks[key: event.id, default: AsyncSemaphore(value: 0)]
         MapTables.runningEvents[key: self, default: EventTaskCounter()].newTask(eventId: event.id)
 
@@ -382,12 +415,13 @@ public extension Reactor {
             let mutation = await Task.detached(operation: eventHandler()).value
 
             guard !Task.isCancelled else {
-                _debugLog(message: "Task cancelled")
+                let logContext = LogContext(self)
+                logContext.log("cancelled", operation: "run", event: event, level: .debug, codeLocation: codeLocation)
                 return
             }
 
             if let mutation {
-                let mutationEvent = Event(kind: .mutation(mutation))
+                let mutationEvent = Event(kind: .mutation(mutation), codeLocation: codeLocation)
                 await _sendAsync(event: mutationEvent)
             }
         }
@@ -396,9 +430,14 @@ public extension Reactor {
     @_spi(ReactorExperimental) @available(*, noasync) func fetch<T: Sendable, E: Error>(
         _ event: Event,
         updating data: ReferenceWritableKeyPath<State, DataFetchingState<T, E>>,
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function,
         @_implicitSelfCapture eventHandler: @escaping @autoclosure () -> @Sendable () async throws(E) -> T
     ) {
-        fetch(event, data, updating: true, eventHandler: eventHandler())
+        let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
+        _fetch(event, data, updating: true, codeLocation: codeLocation, eventHandler: eventHandler())
     }
 
     /// Starts an asynchronous operation associated with an event and writes result
@@ -435,22 +474,46 @@ public extension Reactor {
     @available(*, noasync) func fetch<T: Sendable, E: Error>(
         _ event: Event,
         _ data: ReferenceWritableKeyPath<State, DataFetchingState<T, E>>,
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function,
         @_implicitSelfCapture eventHandler: @escaping @autoclosure () -> @Sendable () async throws(E) -> T
     ) {
-        fetch(event, data, updating: false, eventHandler: eventHandler())
+        let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
+        _fetch(event, data, updating: false, codeLocation: codeLocation, eventHandler: eventHandler())
     }
 
     @_spi(ReactorExperimental) @available(*, noasync) func fetch<T: Sendable, E: Error>(
         _ event: Event,
         _ data: ReferenceWritableKeyPath<State, DataFetchingState<T, E>>,
         updating: Bool,
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function,
         @_implicitSelfCapture eventHandler: @escaping @autoclosure () -> @Sendable () async throws(E) -> T
     ) {
+        let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
+        _fetch(event, data, updating: updating, codeLocation: codeLocation, eventHandler: eventHandler())
+    }
+
+    @available(*, noasync) private func _fetch<T: Sendable, E: Error>(
+        _ event: Event,
+        _ data: ReferenceWritableKeyPath<State, DataFetchingState<T, E>>,
+        updating: Bool,
+        codeLocation: CodeLocationIdentifier,
+        @_implicitSelfCapture eventHandler: @escaping @autoclosure () -> @Sendable () async throws(E) -> T
+    ) {
+        let logContext = LogContext(self)
         let semaphore = MapTables.eventLocks[key: event.id, default: AsyncSemaphore(value: 0)]
         MapTables.runningEvents[key: self, default: EventTaskCounter()].newTask(eventId: event.id)
 
         if !updating {
             state[keyPath: data] = DataFetchingState<T, E>.loading
+            logContext.log("loading", operation: "fetch", event: event, level: .trace, codeLocation: codeLocation)
+        } else {
+            logContext.log("updating", operation: "fetch", event: event, level: .trace, codeLocation: codeLocation)
         }
 
         Task { @MainActor [weak self] in
@@ -468,21 +531,24 @@ public extension Reactor {
             let result = await Task.detached(operation: eventHandler()).result
 
             guard !Task.isCancelled else {
-                _debugLog(message: "Task cancelled")
                 state[keyPath: data] = DataFetchingState<T, E>.idle
+                logContext.log("cancelled", operation: "fetch", event: event, level: .debug, codeLocation: codeLocation)
                 return
             }
 
             switch result {
             case .success(let value):
                 state[keyPath: data] = DataFetchingState<T, E>.success(value)
+                logContext.log("success", operation: "fetch", event: event, level: .trace, metadata: ["value": value], codeLocation: codeLocation)
 
             case .failure(let anyError):
                 if let error = anyError as? E {
                     state[keyPath: data] = DataFetchingState<T, E>.failure(error)
+                    logContext.log("failure", operation: "fetch", event: event, level: .warning, metadata: ["error": error], codeLocation: codeLocation)
                 } else {
                     // TODO: typed handling of thrown error - CancellationError here?
                     state[keyPath: data] = DataFetchingState<T, E>.idle
+                    logContext.log("failure", operation: "fetch", event: event, level: .error, metadata: ["error": anyError], codeLocation: codeLocation)
                 }
             }
         }
@@ -516,27 +582,32 @@ public extension Reactor {
         @_implicitSelfCapture resultHandler: @escaping DebouncerResultHandler,
         _ file: StaticString = #file,
         _ line: UInt = #line,
-        _ column: UInt = #column
+        _ column: UInt = #column,
+        functionName: String = #function
     ) {
-        let debouncerIdentifier = DebouncerIdentifier(file, line, column)
+        let debouncerIdentifier = DebouncerIdentifier(file, line, column, functionName: functionName)
+        let codeLocation = debouncerIdentifier as CodeLocationIdentifier
 
-        let localDebouncer: Debouncer<DebouncerResultHandler>
-        if let debouncer = MapTables.debouncers[key: self, default: [:]][debouncerIdentifier] as? Debouncer<DebouncerResultHandler> {
+        typealias PendingOperation = (handler: DebouncerResultHandler, codeLocation: CodeLocationIdentifier)
+        let localDebouncer: Debouncer<PendingOperation>
+        if let debouncer = MapTables.debouncers[key: self, default: [:]][debouncerIdentifier] as? Debouncer<PendingOperation> {
             localDebouncer = debouncer
         } else {
             // create new debouncer
-            localDebouncer = Debouncer<DebouncerResultHandler>(delay: duration, outputHandler: { @MainActor [weak self] resultHandler in
+            localDebouncer = Debouncer<PendingOperation>(delay: duration, outputHandler: { @MainActor [weak self] operation in
                 guard let self else { return }
+                let codeLocation = operation.codeLocation
 
-                let mutation = await Task.detached { await resultHandler() }.value
+                let mutation = await Task.detached { await operation.handler() }.value
 
                 guard !Task.isCancelled else {
-                    _debugLog(message: "Debounce cancelled")
+                    let logContext = LogContext(self)
+                    logContext.log("cancelled", operation: "debounce", level: .debug, codeLocation: codeLocation)
                     return
                 }
 
                 if let mutation {
-                    let mutationEvent = Event(kind: .mutation(mutation))
+                    let mutationEvent = Event(kind: .mutation(mutation), codeLocation: codeLocation)
                     _send(event: mutationEvent)
                 }
             })
@@ -545,7 +616,7 @@ public extension Reactor {
         }
 
         Task {
-            await localDebouncer.push(resultHandler)
+            await localDebouncer.push((handler: resultHandler, codeLocation: codeLocation))
         }
     }
 
@@ -574,21 +645,27 @@ public extension Reactor {
     /// the reactor to properly initialize the subscriptions.
     func subscribe<Value: Sendable>(
         to publisher: @escaping () async -> any Reactor::Publisher<Value>,
-        map mapper: @escaping (Value) async -> (Mutation)
+        map mapper: @escaping (Value) async -> (Mutation),
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function
     ) {
+        let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
+        let logContext = LogContext(self)
         let subscription = Task { [weak self] in
             let newSubscriber = Subscriber<Value>()
             await newSubscriber.subscribe(to: publisher())
 
             for await value in newSubscriber {
                 let mutation = await mapper(value)
-                let event = Event(kind: .mutation(mutation))
+                let event = Event(kind: .mutation(mutation), codeLocation: codeLocation)
 
                 guard let self else { break }
                 _send(event: event)
             }
 
-            Self._debugLog(message: "Subscription finished")
+            logContext.log(Task.isCancelled ? "cancelled" : "finished", operation: "subscription", level: .debug, codeLocation: codeLocation)
         }
 
         subscription.store(in: &MapTables.subscriptions[key: self, default: []])
@@ -623,9 +700,14 @@ public extension Reactor {
     @available(iOS 18.0, macOS 15.0, *)
     func subscribe<Value: Sendable>(
         to sequence: @escaping () async -> any AsyncSequence<Value, Never>,
-        map mapper: @escaping (Value) async -> (Mutation)
+        map mapper: @escaping (Value) async -> (Mutation),
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function
     ) {
-        subscribe(to: sequence, map: mapper, failure: { (Never) async -> Mutation in })
+        let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
+        _subscribe(to: sequence, map: mapper, failure: { (Never) async -> Mutation in }, codeLocation: codeLocation)
     }
 
     /// Create a new subscription to external AsyncSequence for current reactor.
@@ -658,8 +740,24 @@ public extension Reactor {
     func subscribe<Value: Sendable, Failure: Error>(
         to sequence: @escaping () async -> any AsyncSequence<Value, Failure>,
         map mapper: @escaping (Value) async -> (Mutation),
-        failure errMapper: @escaping (Failure) async -> (Mutation)
+        failure errMapper: @escaping (Failure) async -> (Mutation),
+        file: StaticString = #file,
+        line: UInt = #line,
+        column: UInt = #column,
+        functionName: String = #function
     ) {
+        let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
+        _subscribe(to: sequence, map: mapper, failure: errMapper, codeLocation: codeLocation)
+    }
+
+    @available(iOS 18.0, macOS 15.0, *)
+    private func _subscribe<Value: Sendable, Failure: Error>(
+        to sequence: @escaping () async -> any AsyncSequence<Value, Failure>,
+        map mapper: @escaping (Value) async -> Mutation,
+        failure errMapper: @escaping (Failure) async -> Mutation,
+        codeLocation: CodeLocationIdentifier
+    ) {
+        let logContext = LogContext(self)
         let subscription = Task { [weak self] in
             let resolvedSequence = await sequence()
 
@@ -668,31 +766,30 @@ public extension Reactor {
                     let mutation = await mapper(value)
 
                     guard !Task.isCancelled else {
-                        Self._debugLog(message: "Subscription cancelled")
                         break
                     }
 
                     guard let self else { break }
 
-                    let event = Event(kind: .mutation(mutation))
+                    let event = Event(kind: .mutation(mutation), codeLocation: codeLocation)
                     _send(event: event)
                 }
 
-                Self._debugLog(message: "Subscription finished")
+                logContext.log(Task.isCancelled ? "cancelled" : "finished", operation: "subscription", level: .debug, codeLocation: codeLocation)
             } catch {
                 let mutation = await errMapper(error)
 
                 guard !Task.isCancelled else {
-                    Self._debugLog(message: "Subscription cancelled")
+                    logContext.log("cancelled", operation: "subscription", level: .debug, codeLocation: codeLocation)
                     return
                 }
 
                 guard let self else { return }
 
-                let event = Event(kind: .mutation(mutation))
+                let event = Event(kind: .mutation(mutation), codeLocation: codeLocation)
                 _send(event: event)
 
-                Self._debugLog(message: "Subscription finished with error")
+                logContext.log("failure", operation: "subscription", level: .error, metadata: ["error": error], codeLocation: codeLocation)
             }
         }
 
@@ -701,13 +798,31 @@ public extension Reactor {
 
 }
 
+// MARK: - Internal event sending
+
+extension Reactor {
+
+    internal func _send(action: Action, codeLocation: CodeLocationIdentifier) {
+        let event = Event(kind: .action(action), codeLocation: codeLocation)
+        _send(event: event)
+    }
+
+    internal func _send(action: Action, codeLocation: CodeLocationIdentifier) async {
+        let event = Event(kind: .action(action), codeLocation: codeLocation)
+        await _sendAsync(event: event)
+    }
+
+    internal func _send(destination: Destination?, codeLocation: CodeLocationIdentifier) {
+        let event = Event(kind: .destination(destination), codeLocation: codeLocation)
+        _send(event: event)
+        self.destination = destination
+    }
+
+}
+
 // MARK: - Private
 
 private extension Reactor {
-
-    private static var name: String {
-        String(describing: Self.self)
-    }
 
     private func _send(event: Event) {
         _reduce(state: &state, event: event)
@@ -725,6 +840,9 @@ private extension Reactor {
     }
 
     private func _reduce(state: inout State, event: Event) {
+        let logContext = LogContext(self)
+        logContext.log(event)
+
         if let self = self as? any ObservableObject,
            let objectWillChange = self.objectWillChange as? ObservableObjectPublisher {
             objectWillChange.send()
@@ -735,14 +853,6 @@ private extension Reactor {
         #if canImport(Combine)
         _stateStream.send(state)
         #endif
-    }
-
-    private func _debugLog(message: String) {
-        Self._debugLog(message: message)
-    }
-
-    private static func _debugLog(message: String) {
-        logger?.logReactorEvent("[GoodReactor] \(Self.name) - \(message)", level: .debug, fileName: #file, lineNumber: #line)
     }
 
 }
@@ -775,7 +885,7 @@ public extension Reactor {
 
         let subscription = Task { [weak self] in
             for await eventKind in eventSubscriber {
-                let event = Event(kind: eventKind)
+                let event = Event(kind: eventKind, codeLocation: CodeLocationIdentifier())
 
                 guard let self else { return }
                 _send(event: event)

@@ -18,3 +18,15 @@ public struct AnyMutation: Sendable {
     }
 
 }
+
+extension AnyMutation: EventSource {
+
+    public var caseName: String {
+        (`enum` as? any EventSource)?.caseName ?? String(describing: type(of: `enum`))
+    }
+
+    public var caseParameters: EventSource.Metadata {
+        (`enum` as? any EventSource)?.caseParameters ?? [:]
+    }
+
+}

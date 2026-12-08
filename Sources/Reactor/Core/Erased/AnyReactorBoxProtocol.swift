@@ -6,7 +6,7 @@
 //
 
 /// Box protocol marking the interface of type-erased reactor with no concrete `Mutation` type
-@MainActor internal protocol AnyReactorBoxProtocol<Action, Destination, State>: AnyObject {
+@MainActor internal protocol AnyReactorBoxProtocol<Action, Destination, State>: LogContextProviding, AnyObject {
 
     associatedtype Action: Sendable
     associatedtype Destination: Sendable
@@ -17,9 +17,9 @@
 
     func makeInitialState() -> State
     func transform()
-    func send(action: Action)
-    func send(action: Action) async
-    func send(destination: Destination?)
+    func send(action: Action, codeLocation: CodeLocationIdentifier)
+    func send(action: Action, codeLocation: CodeLocationIdentifier) async
+    func send(destination: Destination?, codeLocation: CodeLocationIdentifier)
 
     func reduceAny(state: inout State, event: Event<Action, AnyMutation, Destination>)
 

@@ -7,15 +7,24 @@
 
 import Foundation
 
-public enum LogLevel {
+public enum LogLevel: Equatable, Sendable {
     
+    case trace
     case debug
+    case warning
+    case error
     
 }
 
 public protocol ReactorLogger: Sendable {
     
-    func logReactorEvent(_ message: Any, level: LogLevel, fileName: String, lineNumber: Int)
+    func logReactorEvent(
+        _ message: Any,
+        reactorName: String,
+        level: LogLevel,
+        metadata: EventSource.Metadata,
+        codeLocation: CodeLocationIdentifier
+    )
         
 }
 
@@ -23,8 +32,14 @@ public protocol ReactorLogger: Sendable {
 // optimizes out the protocol for some reason
 public struct PrintReactorLogger: ReactorLogger {
     
-    public func logReactorEvent(_ message: Any, level: LogLevel, fileName: String, lineNumber: Int) {
-        print(message)
+    public func logReactorEvent(
+        _ message: Any,
+        reactorName: String,
+        level: LogLevel,
+        metadata: EventSource.Metadata,
+        codeLocation: CodeLocationIdentifier
+    ) {
+        print("\(reactorName) - \(message)")
     }
     
 }

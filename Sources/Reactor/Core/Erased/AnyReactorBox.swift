@@ -27,6 +27,10 @@
         get { base.destination }
     }
 
+    var _logContext: LogContext {
+        LogContext(base)
+    }
+
     func makeInitialState() -> Base.State {
         base.makeInitialState()
     }
@@ -35,16 +39,16 @@
         base.transform()
     }
 
-    func send(action: Base.Action) {
-        base.send(action: action)
+    func send(action: Base.Action, codeLocation: CodeLocationIdentifier) {
+        base._send(action: action, codeLocation: codeLocation)
     }
 
-    func send(action: Base.Action) async {
-        await base.send(action: action)
+    func send(action: Base.Action, codeLocation: CodeLocationIdentifier) async {
+        await base._send(action: action, codeLocation: codeLocation)
     }
 
-    func send(destination: Base.Destination?) {
-        base.send(destination: destination)
+    func send(destination: Base.Destination?, codeLocation: CodeLocationIdentifier) {
+        base._send(destination: destination, codeLocation: codeLocation)
     }
 
     func reduceAny(state: inout Base.State, event: Event<Base.Action, AnyMutation, Base.Destination>) {
