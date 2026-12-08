@@ -107,7 +107,7 @@ final class PublisherTests: XCTestCase {
             @Broadcast var publishedWrapperCounter = 9
         }
 
-        var container = BroadcastedValueContainer()
+        let container = BroadcastedValueContainer()
         let subscriber = Subscriber<Int>()
         await subscriber.subscribe(to: container.$publishedWrapperCounter)
 
