@@ -437,7 +437,7 @@ public extension Reactor {
         @_implicitSelfCapture eventHandler: @escaping @autoclosure () -> @Sendable () async throws(E) -> T
     ) {
         let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
-        _fetch(event, data, updating: true, codeLocation: codeLocation, eventHandler: eventHandler())
+        _fetch(event, data, updating: true, protected: true, codeLocation: codeLocation, eventHandler: eventHandler())
     }
 
     /// Starts an asynchronous operation associated with an event and writes result
@@ -481,13 +481,14 @@ public extension Reactor {
         @_implicitSelfCapture eventHandler: @escaping @autoclosure () -> @Sendable () async throws(E) -> T
     ) {
         let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
-        _fetch(event, data, updating: false, codeLocation: codeLocation, eventHandler: eventHandler())
+        _fetch(event, data, updating: false, protected: true, codeLocation: codeLocation, eventHandler: eventHandler())
     }
 
     @_spi(ReactorExperimental) @available(*, noasync) func fetch<T: Sendable, E: Error>(
         _ event: Event,
         _ data: ReferenceWritableKeyPath<State, DataFetchingState<T, E>>,
         updating: Bool,
+        protected: Bool = true,
         file: StaticString = #file,
         line: UInt = #line,
         column: UInt = #column,
@@ -495,13 +496,14 @@ public extension Reactor {
         @_implicitSelfCapture eventHandler: @escaping @autoclosure () -> @Sendable () async throws(E) -> T
     ) {
         let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
-        _fetch(event, data, updating: updating, codeLocation: codeLocation, eventHandler: eventHandler())
+        _fetch(event, data, updating: updating, protected: protected, codeLocation: codeLocation, eventHandler: eventHandler())
     }
 
     @available(*, noasync) private func _fetch<T: Sendable, E: Error>(
         _ event: Event,
         _ data: ReferenceWritableKeyPath<State, DataFetchingState<T, E>>,
         updating: Bool,
+        protected: Bool, // ignore stale results
         codeLocation: CodeLocationIdentifier,
         @_implicitSelfCapture eventHandler: @escaping @autoclosure () -> @Sendable () async throws(E) -> T
     ) {
@@ -509,7 +511,11 @@ public extension Reactor {
         let semaphore = MapTables.eventLocks[key: event.id, default: AsyncSemaphore(value: 0)]
         MapTables.runningEvents[key: self, default: EventTaskRegistry()].newTask(eventId: event.id)
 
-        let registration = MapTables.fetches[key: self, default: FetchRegistry()].makeRegistration(for: data)
+        let registration = MapTables.fetchRegistry[key: self, default: FetchRegistry()]
+            .makeRegistration(for: data, protected: protected)
+
+        let previousTasks = MapTables.fetchRegistry[key: self, default: FetchRegistry()]
+            .start(registration: registration, updating: updating) // returns running tasks that should be cancelled
 
         if updating {
             logContext.log("updating", operation: "fetch", event: event, level: .trace, codeLocation: codeLocation)
@@ -522,9 +528,9 @@ public extension Reactor {
             guard let self else { return }
 
             defer {
-                MapTables.fetches[key: self, default: FetchRegistry()].remove(registration)
-                if MapTables.fetches.value(forKey: self)?.isEmpty == true {
-                    MapTables.fetches.setValue(nil, forKey: self)
+                MapTables.fetchRegistry[key: self, default: FetchRegistry()].remove(registration)
+                if MapTables.fetchRegistry.value(forKey: self)?.isEmpty == true {
+                    MapTables.fetchRegistry.setValue(nil, forKey: self)
                 }
 
                 let remainingTasks = MapTables.runningEvents[key: self, default: EventTaskRegistry()]
@@ -535,7 +541,29 @@ public extension Reactor {
                 }
             }
 
-            let result = await Task.detached(operation: eventHandler()).result
+            guard MapTables.fetchRegistry[key: self, default: FetchRegistry()].canApplyResult(for: registration) else {
+                logContext.log("superseded", operation: "fetch", event: event, level: .debug, codeLocation: codeLocation)
+                return
+            }
+
+            let worker = Task.detached(operation: eventHandler())
+            let result = await withTaskCancellationHandler {
+                await worker.result
+            } onCancel: {
+                worker.cancel()
+            }
+
+            guard let previousTasks = MapTables.fetchRegistry[key: self, default: FetchRegistry()].acceptResult(for: registration) else {
+                logContext.log("superseded", operation: "fetch", event: event, level: .debug, codeLocation: codeLocation)
+                return
+            }
+
+            defer {
+                // cancel stale tasks before applying result
+                for task in previousTasks {
+                    task.cancel()
+                }
+            }
 
             guard !Task.isCancelled else {
                 state[keyPath: data] = DataFetchingState<T, E>.idle
@@ -560,7 +588,15 @@ public extension Reactor {
             }
         }
 
-        MapTables.fetches[key: self, default: FetchRegistry()].insert(task, for: registration)
+        MapTables.fetchRegistry[key: self, default: FetchRegistry()].insert(task, for: registration)
+        if !MapTables.fetchRegistry[key: self, default: FetchRegistry()].canApplyResult(for: registration) {
+            task.cancel()
+        }
+
+        // cancel stale tasks before starting work
+        for task in previousTasks {
+            task.cancel()
+        }
     }
 
     /// Debounces calls to a function by ignoring repeated successive calls. If handler returns a mutation,

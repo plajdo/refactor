@@ -19,7 +19,7 @@ internal enum MapTables {
     static let runningEvents = WeakMapTable<ReactorType, EventTaskRegistry>()
 
     // Running fetch tasks grouped by their target state property
-    static let fetches = WeakMapTable<ReactorType, FetchRegistry>()
+    static let fetchRegistry = WeakMapTable<ReactorType, FetchRegistry>()
 
     // Subscriptions of a reactor (new way)
     static let subscriptions = WeakMapTable<ReactorType, SubscriptionRegistry>()
