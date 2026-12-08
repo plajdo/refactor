@@ -16,13 +16,16 @@ internal enum MapTables {
     static let initialState = WeakMapTable<ReactorType, Any>()
 
     // Number of currently running asynchronous tasks for an event of a reactor
-    static let runningEvents = WeakMapTable<ReactorType, EventTaskCounter>()
+    static let runningEvents = WeakMapTable<ReactorType, EventTaskRegistry>()
+
+    // Running fetch tasks grouped by their target state property
+    static let fetches = WeakMapTable<ReactorType, FetchRegistry>()
 
     // Subscriptions of a reactor (new way)
-    static let subscriptions = WeakMapTable<ReactorType, Set<AnyTask>>()
+    static let subscriptions = WeakMapTable<ReactorType, SubscriptionRegistry>()
 
     // Debouncers of a reactor
-    static let debouncers = WeakMapTable<ReactorType, Dictionary<DebouncerIdentifier, Any>>()
+    static let debouncers = WeakMapTable<ReactorType, DebouncerRegistry>()
 
     // State stream cancellable (Combine)
     static let stateStreams = WeakMapTable<ReactorType, Any>()

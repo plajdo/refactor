@@ -398,13 +398,13 @@ public extension Reactor {
     ) {
         let codeLocation = CodeLocationIdentifier(file, line, column, functionName: functionName)
         let semaphore = MapTables.eventLocks[key: event.id, default: AsyncSemaphore(value: 0)]
-        MapTables.runningEvents[key: self, default: EventTaskCounter()].newTask(eventId: event.id)
+        MapTables.runningEvents[key: self, default: EventTaskRegistry()].newTask(eventId: event.id)
 
         Task { @MainActor [weak self] in
             guard let self else { return }
 
             defer {
-                let remainingTasks = MapTables.runningEvents[key: self, default: EventTaskCounter()]
+                let remainingTasks = MapTables.runningEvents[key: self, default: EventTaskRegistry()]
                     .stopTask(eventId: event.id)
 
                 if remainingTasks < 1 {
@@ -507,7 +507,9 @@ public extension Reactor {
     ) {
         let logContext = LogContext(self)
         let semaphore = MapTables.eventLocks[key: event.id, default: AsyncSemaphore(value: 0)]
-        MapTables.runningEvents[key: self, default: EventTaskCounter()].newTask(eventId: event.id)
+        MapTables.runningEvents[key: self, default: EventTaskRegistry()].newTask(eventId: event.id)
+
+        let registration = MapTables.fetches[key: self, default: FetchRegistry()].makeRegistration(for: data)
 
         if updating {
             logContext.log("updating", operation: "fetch", event: event, level: .trace, codeLocation: codeLocation)
@@ -516,11 +518,16 @@ public extension Reactor {
             logContext.log("loading", operation: "fetch", event: event, level: .trace, codeLocation: codeLocation)
         }
 
-        Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             guard let self else { return }
 
             defer {
-                let remainingTasks = MapTables.runningEvents[key: self, default: EventTaskCounter()]
+                MapTables.fetches[key: self, default: FetchRegistry()].remove(registration)
+                if MapTables.fetches.value(forKey: self)?.isEmpty == true {
+                    MapTables.fetches.setValue(nil, forKey: self)
+                }
+
+                let remainingTasks = MapTables.runningEvents[key: self, default: EventTaskRegistry()]
                     .stopTask(eventId: event.id)
 
                 if remainingTasks < 1 {
@@ -552,6 +559,8 @@ public extension Reactor {
                 }
             }
         }
+
+        MapTables.fetches[key: self, default: FetchRegistry()].insert(task, for: registration)
     }
 
     /// Debounces calls to a function by ignoring repeated successive calls. If handler returns a mutation,
@@ -589,12 +598,8 @@ public extension Reactor {
         let codeLocation = debouncerIdentifier as CodeLocationIdentifier
 
         typealias PendingOperation = (handler: DebouncerResultHandler, codeLocation: CodeLocationIdentifier)
-        let localDebouncer: Debouncer<PendingOperation>
-        if let debouncer = MapTables.debouncers[key: self, default: [:]][debouncerIdentifier] as? Debouncer<PendingOperation> {
-            localDebouncer = debouncer
-        } else {
-            // create new debouncer
-            localDebouncer = Debouncer<PendingOperation>(delay: duration, outputHandler: { @MainActor [weak self] operation in
+        let localDebouncer = MapTables.debouncers[key: self, default: DebouncerRegistry()].getOrCreate(for: debouncerIdentifier) {
+            Debouncer<PendingOperation>(delay: duration, outputHandler: { @MainActor [weak self] operation in
                 guard let self else { return }
                 let codeLocation = operation.codeLocation
 
@@ -611,8 +616,6 @@ public extension Reactor {
                     _send(event: mutationEvent)
                 }
             })
-
-            MapTables.debouncers[key: self, default: [:]][debouncerIdentifier] = localDebouncer
         }
 
         Task {
@@ -668,7 +671,7 @@ public extension Reactor {
             logContext.log(Task.isCancelled ? "cancelled" : "finished", operation: "subscription", level: .debug, codeLocation: codeLocation)
         }
 
-        subscription.store(in: &MapTables.subscriptions[key: self, default: []])
+        MapTables.subscriptions[key: self, default: SubscriptionRegistry()].insert(subscription)
     }
 
     /// Create a new subscription to external AsyncSequence for current reactor.
@@ -793,7 +796,7 @@ public extension Reactor {
             }
         }
 
-        subscription.store(in: &MapTables.subscriptions[key: self, default: []])
+        MapTables.subscriptions[key: self, default: SubscriptionRegistry()].insert(subscription)
     }
 
 }
@@ -834,7 +837,7 @@ private extension Reactor {
 
         _reduce(state: &state, event: event)
 
-        if MapTables.runningEvents[key: self, default: EventTaskCounter()].tasksActive(forEvent: eventId) {
+        if MapTables.runningEvents[key: self, default: EventTaskRegistry()].tasksActive(forEvent: eventId) {
             try? await semaphore.waitUnlessCancelled()
         }
     }
@@ -892,7 +895,7 @@ public extension Reactor {
             }
         }
 
-        subscription.store(in: &MapTables.subscriptions[key: self, default: []])
+        MapTables.subscriptions[key: self, default: SubscriptionRegistry()].insert(subscription)
 
         _stateStream.send(initialState)
     }

@@ -1,13 +1,13 @@
 //
-//  EventTaskCounter.swift
+//  EventTaskRegistry.swift
 //  refactor
 //
 //  Created by Filip Šašala on 01/10/2025.
 //
 
-internal struct EventTaskCounter: Sendable {
+@MainActor internal struct EventTaskRegistry: Sendable {
 
-    var events: [EventIdentifier: Int] = [:]
+    private var events: [EventIdentifier: Int] = [:]
 
     /// Checks if any tasks are running for provided event
     /// - Parameter identifier: Event to check
